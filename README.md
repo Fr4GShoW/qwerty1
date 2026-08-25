@@ -230,6 +230,44 @@ Any problem with these fields — wrong type, an unrecognized `win_user_map`
 target, a `slack_channel_id` that doesn't look like a real channel ID, etc.
 — shows up as a specific, readable message on the Settings screen.
 
+## Multi-user sync: how it actually works
+
+This is not a client-server app — every instance opens the **same SQLite
+file** directly, over whatever path resolves in `db_path()`
+(`K:/Inventory/TicketApp/tickets.db` if that shared drive is mapped and
+reachable, otherwise a local, unshared fallback next to the executable).
+A few things worth knowing:
+
+- **It's polling, not push.** Nobody gets notified the instant something
+  changes elsewhere — each screen re-reads the database on its own timer
+  (Dashboard ~15s, Tickets/Tasks lists ~5s) or when you click Refresh. The
+  sidebar's "Synced Xs ago" indicator shows how fresh what you're looking
+  at actually is.
+- **Journal mode is chosen based on where the DB lives.** A local,
+  single-machine database uses SQLite's WAL mode (fast, safe). The shared
+  network-drive database deliberately uses the older rollback journal
+  instead — WAL requires shared-memory locking primitives that most network
+  filesystems (SMB/CIFS, i.e. a mapped drive) don't reliably support, and
+  using it anyway risks spurious "database is locked" errors or, in the
+  worst case, corruption under concurrent multi-machine writes. The
+  network-path database also gets a longer busy-timeout (15s vs 5s) to
+  absorb the extra latency and contention a shared drive adds.
+- **If the network drive isn't mapped, the app doesn't warn you loudly at
+  first** — it silently falls back to a local-only database, so that
+  machine works fine but in total isolation from the rest of the team. The
+  sidebar shows "Local only" (amber) instead of "Shared (network)" (green)
+  in this case, and Settings spells out exactly what that means.
+- **This is inherited from the original Python app's design**, not
+  something new introduced by the C++ port — same K: drive path, same
+  file-sharing model.
+
+If you need stronger guarantees than "everyone's SQLite file happens to
+live on the same network share" — e.g. real-time push updates, proper
+multi-writer conflict handling, or resilience to a flaky network share —
+that requires a real client-server architecture (a small sync service, or
+migrating off SQLite to a proper server-based database), which is a bigger
+change than this port covers.
+
 ## No console window
 
 `CMakeLists.txt` builds `TicketApp` with the Windows **GUI subsystem**
@@ -239,6 +277,44 @@ this project and see a black console window pop up next to the GUI (both
 named "TicketApp"), that means the executable was linked as a Console-
 subsystem binary — pull the latest `CMakeLists.txt` and rebuild from a clean
 `build/` directory (delete it first; CMake caches the subsystem setting).
+
+## Verified by actually cross-compiling and running it (not just reasoning about it)
+
+Everything above was checked against a *real* Windows build, not just
+theory: cross-compiled the whole project for Windows with MinGW-w64 from
+scratch (real `sqlite3`, `curl` with Schannel, and GLFW 3.4, all built from
+source — not stubs), linked a genuine `TicketApp.exe`, confirmed with
+`file`/`objdump` that it's a proper PE32+ GUI-subsystem binary, and ran it
+under Wine to confirm it actually loads and executes (it does — the only
+thing that didn't work was rendering a visible window, which traced to
+Wine's own missing 32-bit window-manager support in the test sandbox, not
+the app). Two real, would-have-shipped bugs came out of this and are fixed
+in this build:
+
+1. **Missing linker libraries.** curl built with Schannel (Windows' native
+   TLS, the recommended backend — see above) needs `crypt32` and `bcrypt`
+   for its certificate-store and RNG calls, and pulls in LDAP symbols
+   (`wldap32`) even though this app never uses LDAP. Without these three,
+   linking fails outright with `undefined reference to \`__imp_CertCloseStore\``
+   and similar errors. Now included in `CMakeLists.txt`'s Windows link step.
+
+2. **Missing runtime DLLs.** A default MinGW build dynamically links against
+   `libwinpthread-1.dll`, `libgcc_s_seh-1.dll`, and `libstdc++-6.dll`. These
+   are present on any machine with MSYS2 installed — which is exactly why
+   this is easy to miss when testing from inside an MSYS2 shell, where
+   they're already on `PATH` — but **absent on a plain Windows machine**,
+   where the `.exe` would simply refuse to start with a
+   "libwinpthread-1.dll not found" error. Fixed by statically linking the
+   MinGW runtime (`-static-libgcc -static-libstdc++ -static`) for any MinGW
+   build, so the resulting `.exe` only depends on DLLs Windows itself ships
+   (`KERNEL32`, `USER32`, `ADVAPI32`, `CRYPT32`, `WS2_32`, etc.) — verified
+   directly with `objdump -p TicketApp.exe | grep "DLL Name"`.
+
+If you build via MSVC + vcpkg instead of MinGW, neither of these applies the
+same way — vcpkg's dependency graph pulls in the right system libraries
+automatically, and MSVC's runtime is either statically linked (`/MT`) or
+present system-wide via the VC++ Redistributable, which most Windows
+machines already have.
 
 ## Data locations
 

@@ -1,6 +1,7 @@
 #include "common.hpp"
 #include "config.hpp"
 #include <cstdlib>
+#include <cctype>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -58,6 +59,20 @@ fs::path db_path() {
         return shared_dir / "tickets.db";
     }
     return exe_dir() / "tickets.db";
+}
+
+bool is_network_db_path(const fs::path& p) {
+    // Deliberately not using fs::path::root_name() here: on POSIX platforms
+    // (Linux/macOS), std::filesystem parses paths with POSIX grammar, where
+    // "K:/..." has no concept of a drive letter and root_name() is always
+    // empty — so that check would silently never fire outside of an actual
+    // Windows build. Since we control the exact string db_path() produces,
+    // a direct string check is both portable and unambiguous.
+    std::string s = p.string();
+    for (auto& c : s) if (c == '\\') c = '/';
+    if (s.size() < 2) return false;
+    char drive = (char)std::toupper((unsigned char)s[0]);
+    return drive == 'K' && s[1] == ':';
 }
 
 fs::path bundled_ca_bundle_path() {

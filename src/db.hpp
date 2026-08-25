@@ -63,6 +63,12 @@ public:
     Database(const Database&) = delete;
     Database& operator=(const Database&) = delete;
 
+    // True when this DB lives on the shared network path (K:/Inventory/...)
+    // rather than a local single-machine fallback. Purely informational —
+    // shown in Settings so it's obvious whether a given machine is actually
+    // sharing data with the rest of the team or working in isolation.
+    bool is_networked() const { return networked_; }
+
     // ── auth ────────────────────────────────────────────────────────────
     bool check_login(const std::string& name, const std::string& pw);
     void change_password(const std::string& name, const std::string& new_pw);
@@ -127,6 +133,7 @@ private:
     sqlite3* db_ = nullptr;
     std::mutex mtx_; // serialize access across UI + background polling threads
     std::string path_;
+    bool networked_ = false;
 };
 
 } // namespace app

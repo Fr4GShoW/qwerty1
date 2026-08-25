@@ -416,6 +416,26 @@ void App::render_sidebar() {
         ImGui::TextColored(hex_to_imvec4("#FCA5A5"), "%lld new", unread);
     }
 
+    // ── sync status: shared (network) vs local-only, and how fresh the
+    // data on screen actually is. Colors escalate the longer it's been,
+    // since a long gap after a screen visit usually means the network
+    // share dropped rather than nothing having changed.
+    ImGui::Spacing();
+    bool shared = db_ && db_->is_networked();
+    ImGui::TextColored(hex_to_imvec4(shared ? "#22C55E" : "#F59E0B"),
+                        "%s", shared ? "Shared (network)" : "Local only");
+    double now_sb = ImGui::GetTime();
+    if (last_sync_time_ > -1e8) {
+        double age = now_sb - last_sync_time_;
+        const char* color = age < 30.0 ? "#6B7280" : age < 120.0 ? "#F59E0B" : "#EF4444";
+        if (age < 60.0)
+            ImGui::TextColored(hex_to_imvec4(color), "Synced %ds ago", (int)age);
+        else
+            ImGui::TextColored(hex_to_imvec4(color), "Synced %dm ago", (int)(age / 60.0));
+    } else {
+        ImGui::TextColored(hex_to_imvec4("#6B7280"), "Not synced yet");
+    }
+
     ImGui::Dummy(ImVec2(0, 10));
     ImVec2 remain = ImGui::GetContentRegionAvail();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + remain.y - 44);
@@ -437,7 +457,7 @@ void App::render_dashboard() {
         cached_dashboard_tickets_ = db_->get_tickets("", user);   // ALL tickets assigned to me, any status
         cached_dashboard_tasks_ = db_->get_tasks("", user);       // ALL tasks assigned to me, any status
         cached_activity_ = db_->get_logs();
-        last_dashboard_refresh_ = now;
+        last_dashboard_refresh_ = now; last_sync_time_ = now;
     }
 
     ImGui::Dummy(ImVec2(0, 6));
@@ -970,7 +990,7 @@ void App::render_tickets() {
     double now = ImGui::GetTime();
     if (now - last_tickets_refresh_ > 5.0) {
         cached_ticket_list_ = db_->get_tickets(ticket_filter_ == "all" ? "" : ticket_filter_);
-        last_tickets_refresh_ = now;
+        last_tickets_refresh_ = now; last_sync_time_ = now;
     }
 
     ImGui::Spacing();
@@ -1146,7 +1166,7 @@ void App::render_tasks() {
     if (now - last_tasks_refresh_ > 5.0) {
         std::string assigned = is_leader ? "" : user;
         cached_task_list_ = db_->get_tasks(task_filter_ == "all" ? "" : task_filter_, assigned);
-        last_tasks_refresh_ = now;
+        last_tasks_refresh_ = now; last_sync_time_ = now;
     }
     ImGui::Spacing();
     task_table("##all_tasks", cached_task_list_);
@@ -1606,6 +1626,17 @@ void App::render_settings() {
     ImGui::EndChild();
     if (!settings_message_.empty()) ImGui::TextColored(hex_to_imvec4("#60A5FA"), "%s", settings_message_.c_str());
     ImGui::TextColored(hex_to_imvec4("#6B7280"), "Data stored in: %s", app_dir().string().c_str());
+    if (db_->is_networked()) {
+        ImGui::TextColored(hex_to_imvec4("#22C55E"),
+            "Tickets database: shared with the team (K:/Inventory/TicketApp/tickets.db)");
+    } else {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+        ImGui::TextColored(hex_to_imvec4("#F59E0B"),
+            "Tickets database: LOCAL ONLY - the K: network drive isn't mapped/reachable on "
+            "this machine, so tickets created here won't be visible to your teammates, and "
+            "vice versa, until it's mapped and the app is restarted.");
+        ImGui::PopTextWrapPos();
+    }
 
     // ── Startup (Windows only) ──────────────────────────────────────────
     ImGui::Spacing();

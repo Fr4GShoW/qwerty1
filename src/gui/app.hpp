@@ -156,6 +156,11 @@ private:
     double last_dashboard_refresh_ = -1e9;
     double last_tickets_refresh_ = -1e9;
     double last_tasks_refresh_ = -1e9;
+    // Most recent successful DB read from any screen — drives the "Last
+    // synced" indicator in the sidebar so people can see, at a glance,
+    // whether they're actually seeing current shared data or something
+    // stale (e.g. if the network drive dropped mid-session).
+    double last_sync_time_ = -1e9;
     std::vector<Ticket> cached_dashboard_tickets_;
     std::vector<TaskItem> cached_dashboard_tasks_;
     std::vector<TicketLog> cached_activity_;

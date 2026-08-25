@@ -78,8 +78,24 @@ Database::Database(const std::string& path) : path_(path) {
         std::string msg = db_ ? sqlite3_errmsg(db_) : "unknown error";
         throw std::runtime_error("Cannot open database at " + path + ": " + msg);
     }
-    sqlite3_busy_timeout(db_, 5000);
-    exec("PRAGMA journal_mode=WAL;");
+
+    networked_ = is_network_db_path(fs::path(path));
+    if (networked_) {
+        // Rollback journal (SQLite's default) instead of WAL: WAL requires
+        // shared-memory locking primitives that most network filesystems
+        // (SMB/CIFS — a mapped network drive) don't reliably support. Using
+        // WAL over a network share risks spurious "database is locked"
+        // errors under concurrent access from multiple machines, and in
+        // the worst case, corruption. A longer busy-timeout absorbs the
+        // extra latency and multi-user contention a network share adds.
+        exec("PRAGMA journal_mode=DELETE;");
+        sqlite3_busy_timeout(db_, 15000);
+    } else {
+        // A single machine's own local file: WAL is safe here and faster
+        // for our read-heavy polling pattern.
+        exec("PRAGMA journal_mode=WAL;");
+        sqlite3_busy_timeout(db_, 5000);
+    }
     exec("PRAGMA foreign_keys=OFF;");
     init_schema();
 }

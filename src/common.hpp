@@ -100,6 +100,14 @@ fs::path app_dir();          // ~/TicketApp (per-user config)
 fs::path config_path();      // ~/TicketApp/config.json
 fs::path db_path();          // shared DB: K:/Inventory/TicketApp/tickets.db, else fallback next to exe
 
+// True when `p` is the shared multi-user database path (K:/Inventory/...)
+// rather than the local single-machine fallback. Used to pick a safe
+// SQLite journal mode: WAL requires shared-memory locking primitives that
+// most network filesystems (SMB/CIFS — i.e. a mapped network drive) don't
+// reliably support, so the shared DB deliberately uses the more
+// conservative rollback journal instead.
+bool is_network_db_path(const fs::path& p);
+
 // Path to a bundled Mozilla CA certificate bundle shipped next to the
 // executable (resources/cacert.pem, copied there by the build). Returns an
 // empty path if it isn't present. Needed because some libcurl builds on

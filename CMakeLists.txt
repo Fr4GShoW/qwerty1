@@ -89,8 +89,36 @@ target_link_libraries(TicketApp PRIVATE
 target_link_directories(TicketApp PRIVATE ${GLFW_LIBRARY_DIRS})
 
 if(WIN32)
-  target_link_libraries(TicketApp PRIVATE ws2_32 wsock32 wininet advapi32 shell32)
+  # ws2_32/wsock32: sockets (curl's networking).
+  # wininet: kept for compatibility with some curl builds' auto-proxy detection.
+  # advapi32: registry access (our own autorun feature) + curl's crypto RNG fallback.
+  # shell32: ShellExecute (Slack deep link) + SHGetFolderPath-style APIs.
+  # crypt32: Windows certificate-store APIs — required when curl is built
+  #          against Schannel (curl's native-Windows TLS backend, the
+  #          recommended choice — see README's "SSL/TLS on Windows" section).
+  #          Missing this causes "undefined reference to `__imp_CertCloseStore`"
+  #          and similar link errors.
+  # bcrypt: BCryptGenRandom — curl's CSPRNG source on Windows.
+  # wldap32: curl is built with LDAP support by default even though this app
+  #          never uses it; the LDAP object file still references these
+  #          symbols, so the linker needs them regardless.
+  target_link_libraries(TicketApp PRIVATE
+    ws2_32 wsock32 wininet advapi32 shell32
+    crypt32 bcrypt wldap32
+  )
   target_compile_definitions(TicketApp PRIVATE CURL_STATICLIB)
+
+  if(MINGW)
+    # Statically link the MinGW runtime (libgcc, libstdc++, libwinpthread)
+    # directly into the .exe. Without this, TicketApp.exe depends on
+    # libwinpthread-1.dll / libgcc_s_seh-1.dll / libstdc++-6.dll at runtime —
+    # present on any machine with MSYS2 installed (which is why this is easy
+    # to miss when testing from an MSYS2 shell, where they're already on
+    # PATH), but ABSENT on a plain Windows machine, where the .exe will
+    # simply refuse to start ("libwinpthread-1.dll not found"). Static
+    # linking makes the .exe fully self-contained — no DLLs to forget.
+    target_link_options(TicketApp PRIVATE -static-libgcc -static-libstdc++ -static)
+  endif()
 endif()
 
 if(APPLE)
