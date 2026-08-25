@@ -66,6 +66,73 @@ void SlackClient::refresh_token() {
     loaded_ = true;
 }
 
+SlackAuthStatus SlackClient::validate_format() {
+    refresh_token();
+    SlackAuthStatus s;
+    if (token_.empty()) {
+        s.error = "No Slack bot token configured (add \"slack_bot_token\" to config.json, "
+                  "or set the SLACK_BOT_TOKEN environment variable).";
+        return s;
+    }
+    // Real Slack bot tokens look like: xoxb-<numbers>-<numbers>-<alphanumeric>
+    if (token_.rfind("xoxb-", 0) != 0) {
+        s.error = "Token does not look like a Slack bot token - it should start with \"xoxb-\". "
+                  "Double-check you copied the Bot User OAuth Token, not a different one.";
+        return s;
+    }
+    if (token_.size() < 20) {
+        s.error = "Token is too short to be a real Slack bot token.";
+        return s;
+    }
+    s.format_ok = true;
+    return s;
+}
+
+SlackAuthStatus SlackClient::test_auth() {
+    SlackAuthStatus s = validate_format();
+    if (!s.format_ok) return s; // no point making a network call with a malformed token
+    s.checked_live = true;
+
+    CURL* curl = curl_easy_init();
+    if (!curl) { s.error = "Could not initialize HTTP client."; return s; }
+
+    std::string response;
+    struct curl_slist* headers = nullptr;
+    std::string auth = "Authorization: Bearer " + token_;
+    headers = curl_slist_append(headers, auth.c_str());
+
+    curl_easy_setopt(curl, CURLOPT_URL, "https://slack.com/api/auth.test");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, "");
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    CURLcode rc = curl_easy_perform(curl);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    if (rc != CURLE_OK) {
+        s.error = std::string("Network error contacting Slack: ") + curl_easy_strerror(rc);
+        return s;
+    }
+    try {
+        auto data = nlohmann::json::parse(response);
+        if (!data.value("ok", false)) {
+            s.error = "Slack rejected this token: " + data.value("error", std::string("unknown_error"));
+            return s;
+        }
+        s.live_ok = true;
+        s.team = data.value("team", "");
+        s.bot_user = data.value("user", "");
+    } catch (const std::exception& e) {
+        std::string snippet = response.substr(0, std::min<size_t>(120, response.size()));
+        s.error = "Slack returned something unexpected (not JSON) - this usually means a proxy, "
+                  "firewall, or network policy is blocking api.slack.com rather than Slack itself "
+                  "rejecting the token. Response started with: \"" + snippet + "\"";
+    }
+    return s;
+}
+
 std::vector<uint8_t> SlackClient::download_file(const std::string& url) {
     refresh_token();
     if (token_.empty()) throw std::runtime_error("No Slack bot token configured");
@@ -165,9 +232,13 @@ std::vector<SlackMessage> SlackClient::get_messages(int limit) {
             }
             out.push_back(sm);
         }
-    } catch (const std::exception& e) {
+    } catch (const std::exception&) {
+        std::string snippet = response.substr(0, std::min<size_t>(120, response.size()));
         SlackMessage m;
-        m.ts = "0"; m.user = "Error"; m.text = e.what();
+        m.ts = "0"; m.user = "Error";
+        m.text = "Slack returned something unexpected (not JSON) - this usually means a proxy, "
+                 "firewall, or network policy is blocking api.slack.com. Response started with: \"" +
+                 snippet + "\"";
         out.push_back(m);
     }
     return out;

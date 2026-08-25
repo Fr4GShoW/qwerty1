@@ -37,7 +37,6 @@ pkg_check_modules(GLFW REQUIRED glfw3)
 
 # ---- Vendored dependencies (header-only / small, no network needed at build time) ----
 set(IMGUI_DIR    ${CMAKE_SOURCE_DIR}/third_party/imgui)
-set(HTTPLIB_DIR  ${CMAKE_SOURCE_DIR}/third_party/httplib)
 set(JSON_DIR     ${CMAKE_SOURCE_DIR}/third_party/json)
 set(TFD_DIR      ${CMAKE_SOURCE_DIR}/third_party/tinyfiledialogs)
 set(STB_DIR      ${CMAKE_SOURCE_DIR}/third_party/stb)
@@ -65,7 +64,6 @@ add_executable(TicketApp
   src/db.cpp
   src/slack_client.cpp
   src/pdf_writer.cpp
-  src/web_server.cpp
   src/platform.cpp
   src/gui/theme.cpp
   src/gui/app.cpp
@@ -73,7 +71,6 @@ add_executable(TicketApp
 
 target_include_directories(TicketApp PRIVATE
   src
-  ${HTTPLIB_DIR}
   ${JSON_DIR}
   ${STB_DIR}
   ${SQLite3_INCLUDE_DIRS}

@@ -132,6 +132,15 @@ private:
     std::mutex slack_mtx_;
     void kick_off_slack_fetch();
 
+    // ── config validation (win_user_map + Slack token format, checked at
+    // startup; the Slack token is also live-checked against the real API
+    // on a background thread so the UI thread never blocks on network) ──
+    std::vector<std::string> config_warnings_;
+    std::mutex slack_status_mtx_;
+    SlackAuthStatus slack_auth_status_;
+    bool slack_auth_checked_ = false;
+    void kick_off_slack_auth_check();
+
     // ── daily report state ──────────────────────────────────────────────
     std::vector<char> daily_report_buf_;
     bool daily_report_loaded_for_today_ = false;

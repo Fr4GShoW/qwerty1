@@ -1,5 +1,5 @@
 // main.cpp — window bootstrap: GLFW + OpenGL3 backend for Dear ImGui.
-// Also starts the SQLite-backed data layer and the mobile companion server.
+// Purely a local desktop application — no HTTP/web server of any kind runs.
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -7,7 +7,6 @@
 
 #include "gui/app.hpp"
 #include "gui/theme.hpp"
-#include "web_server.hpp"
 #include "common.hpp"
 
 #include <cstdio>
@@ -57,9 +56,9 @@ int main(int, char**) {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    // Data layer + background companion server come up once, before the UI.
+    // Data layer comes up once, before the UI. No network server is started —
+    // this is a local-only desktop application.
     app::gui::App application;
-    app::start_web_server(application.database());
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();

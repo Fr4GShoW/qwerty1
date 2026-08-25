@@ -83,6 +83,14 @@ App::App() {
         ++idx;
     }
 
+    // Validate config.json up front (win_user_map targets, Slack token shape).
+    // This is offline/format-only — no network call happens here.
+    config_warnings_ = validate_config(config_);
+
+    // Live Slack token check happens on a background thread so a slow or
+    // unreachable network never blocks the UI from appearing.
+    kick_off_slack_auth_check();
+
     try_autologin();
 }
 
@@ -1212,6 +1220,17 @@ void App::kick_off_slack_fetch() {
     }).detach();
 }
 
+void App::kick_off_slack_auth_check() {
+    std::thread([this]() {
+        SlackAuthStatus status = slack_client.test_auth();
+        {
+            std::lock_guard<std::mutex> lock(slack_status_mtx_);
+            slack_auth_status_ = status;
+            slack_auth_checked_ = true;
+        }
+    }).detach();
+}
+
 void App::render_slack() {
     std::string user = get_current_user();
     ImGui::Text("Slack: #it-assistance");
@@ -1231,6 +1250,36 @@ void App::render_slack() {
     }
 
     if (slack_loading_) ImGui::TextColored(hex_to_imvec4("#9CA3AF"), "Loading messages...");
+
+    // ── live Slack connection status (checked once at startup) ──────────
+    {
+        SlackAuthStatus st;
+        bool checked;
+        {
+            std::lock_guard<std::mutex> lock(slack_status_mtx_);
+            st = slack_auth_status_;
+            checked = slack_auth_checked_;
+        }
+        ImGui::Spacing();
+        if (!checked) {
+            ImGui::TextColored(hex_to_imvec4("#9CA3AF"), "Checking Slack connection...");
+        } else if (st.live_ok) {
+            ImGui::TextColored(hex_to_imvec4("#22C55E"), "Connected to Slack workspace \"%s\" as bot \"%s\"",
+                                st.team.c_str(), st.bot_user.c_str());
+        } else {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+            ImGui::TextColored(hex_to_imvec4("#EF4444"), "Slack not connected: %s", st.error.c_str());
+            ImGui::PopTextWrapPos();
+            if (ImGui::SmallButton("Retry")) {
+                slack_client.force_rescan();
+                {
+                    std::lock_guard<std::mutex> lock2(slack_status_mtx_);
+                    slack_auth_checked_ = false;
+                }
+                kick_off_slack_auth_check();
+            }
+        }
+    }
 
     ImGui::Spacing();
     ImGui::BeginChild("##slackmsgs", ImVec2(0, 0), true);
@@ -1480,6 +1529,20 @@ void App::render_settings() {
     ImGui::Text("Settings");
     ImGui::Spacing();
 
+    // ── config.json validation results (checked once at startup) ────────
+    if (!config_warnings_.empty()) {
+        float h = std::min(140.0f, 20.0f * config_warnings_.size() + 34.0f);
+        ImGui::BeginChild("##configwarnings", ImVec2(0, h), true);
+        ImGui::TextColored(hex_to_imvec4("#F59E0B"), "config.json: %zu item(s) need attention",
+                            config_warnings_.size());
+        for (auto& w : config_warnings_) ImGui::BulletText("%s", w.c_str());
+        ImGui::EndChild();
+        ImGui::Spacing();
+    } else {
+        ImGui::TextColored(hex_to_imvec4("#22C55E"), "config.json: all entries look valid.");
+        ImGui::Spacing();
+    }
+
     // ── OS login username mapping ───────────────────────────────────────
     ImGui::BeginChild("##winmap", ImVec2(0, 210), true);
     ImGui::Text("Login Auto-Detect - OS Username Mapping");
@@ -1506,6 +1569,7 @@ void App::render_settings() {
         }
         config_["win_user_map"] = new_map;
         save_config(config_);
+        config_warnings_ = validate_config(config_);
         settings_message_ = "Windows login mapping saved. Next login will auto-detect users.";
     }
     ImGui::EndChild();

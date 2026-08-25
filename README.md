@@ -2,8 +2,14 @@
 
 A native C++ rewrite of the Python/CustomTkinter ticket-management app. Same
 SQLite schema (drop-in compatible with an existing `tickets.db`), same users
-and passwords, same Slack integration, PDF report export, and mobile
-companion web server — but compiled, not interpreted.
+and passwords, same Slack integration, PDF report export — but compiled,
+not interpreted.
+
+This is a **local-only desktop application**: it never opens a listening
+socket or accepts inbound network connections of any kind. The only network
+traffic it makes is outbound HTTPS calls to Slack's API (to check the
+configured bot token and sync ticket-worthy messages), which you can disable
+entirely by leaving `slack_bot_token` out of `config.json`.
 
 ## What's inside
 
@@ -17,7 +23,6 @@ src/
   db.hpp/.cpp            SQLite data layer — the whole schema and business logic
   slack_client.hpp/.cpp  Slack Web API client (libcurl)
   pdf_writer.hpp/.cpp    Dependency-free PDF generator (monthly report export)
-  web_server.hpp/.cpp    Mobile companion HTTP server (port 8765)
   platform.hpp/.cpp      Windows-specific bits (autorun, toast, Slack deep link)
   gui/
     theme.hpp/.cpp       Dear ImGui dark theme
@@ -143,6 +148,21 @@ the GitHub Actions runner's CPU, not whoever downloads it.
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DTICKETAPP_NATIVE_ARCH=ON
 ```
 
+## Config validation
+
+At startup, and any time you save the OS-username mapping in Settings, the
+app checks `config.json` for problems and shows them right in the UI:
+
+- **Settings screen** — a banner listing any issue with `win_user_map`
+  (unrecognized target names, wrong types) or `slack_bot_token` (wrong
+  format/prefix), or a green "all entries look valid" confirmation.
+- **Slack screen** — a live connection check against Slack's real
+  `auth.test` API (runs on a background thread so it never blocks the UI),
+  showing either "Connected to Slack workspace X as bot Y" or a specific
+  error with a Retry button. If the error message mentions a proxy/firewall
+  rather than a token rejection, that usually means outbound HTTPS to
+  `api.slack.com` is blocked on your network, not that the token is wrong.
+
 ## Data locations
 
 - **Config**: `~/TicketApp/config.json` (per-user; add `"slack_bot_token": "xoxb-..."`
@@ -179,6 +199,23 @@ Change these from **Settings → Change Password** after first login.
   constraint. This build (and, if you want, a one-line fix to the Python
   source) writes it explicitly so fresh databases don't hit a constraint
   violation.
+- **No web server**: earlier drafts of this port included an optional
+  mobile-companion HTTP server (mirroring the Python app's Flask endpoint).
+  It has been removed entirely — this build never listens on a socket or
+  accepts inbound connections. The only network activity is outbound HTTPS
+  calls to Slack's API when a bot token is configured.
+
+## Security note on `config.json`
+
+`config.json` lives outside the repo (in your home directory, at the path
+printed on the Settings screen), so it's never something you'd accidentally
+commit — but if you ever do copy a real one into the project folder for
+testing, **do not commit it**. It contains your team's Slack bot token,
+which grants API access to your workspace. `.gitignore` in this repo already
+excludes common secret-bearing filenames, but double-check `git status`
+before pushing if you've been experimenting with a local config file.
+If a token is ever exposed (committed, pasted somewhere, shared in a chat),
+rotate it immediately at **api.slack.com/apps → your app → OAuth & Permissions**.
 
 ## Performance notes
 
