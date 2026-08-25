@@ -187,6 +187,51 @@ start — same "rebuild from clean `build/`" fix applies if you see tofu.
 
 ## Config validation
 
+## Why tickets sometimes don't get created from Slack (and how to diagnose it)
+
+If Slack messages aren't turning into tickets — either automatically or via
+the "Create Ticket" button — the Slack screen now shows exactly what's
+happening instead of failing silently:
+
+- **"Configured channel ID"** — confirms which channel the app is actually
+  polling. If this doesn't match your real channel's ID (found via the
+  channel's "View channel details" in Slack), that's the whole problem —
+  set `slack_channel_id` in `config.json`.
+- **"Auto-sync (HH:MM:SS): ..."** — the background sync's last attempt,
+  every 30 seconds while logged in. Either `OK: N new ticket(s) from M
+  message(s) fetched`, or a specific `ERROR: ...` explaining exactly what
+  Slack (or the network) said. A running "tickets created this session"
+  counter is included so you can sanity-check it's actually working over
+  time, not just on the first try.
+- **The live connection banner** (green "Connected to Slack workspace..."
+  or red with a specific error + Retry button) — this only tests that the
+  *token* is valid; it's possible for this to show green while the
+  *channel* is still misconfigured, which is exactly why the channel ID and
+  auto-sync status are shown separately, not folded into one status line.
+
+Two real bugs were found and fixed while building this out:
+
+1. **No error visibility at all, previously.** Both the background
+   auto-sync and the manual "Create Ticket"/"Sync to Tickets" buttons used
+   to swallow every error silently (`catch (...) {}`) — if something was
+   wrong, nothing happened and there was no way to tell why. Fixed by
+   recording and displaying the outcome of every attempt, and by wrapping
+   the manual buttons in explicit try/catch blocks that show a popup
+   ("Created ticket #N" / "Failed: ...") on every click.
+2. **Untrimmed config values.** `slack_bot_token`, `slack_channel_id`, and
+   `slack_channel_name` are now trimmed of whitespace when loaded. A stray
+   trailing `\r`/newline/space — easy to introduce by pasting a token into
+   `config.json` in Notepad on Windows — silently corrupts the
+   `Authorization: Bearer <token>` HTTP header, and Slack just rejects the
+   request with no obvious clue that whitespace, not the token itself, was
+   the problem.
+
+If you still don't see tickets after checking the above, the "Auto-sync"
+error line will say specifically why — common ones are `invalid_auth`
+(token wrong/revoked), `channel_not_found` (wrong `slack_channel_id`), and
+`not_in_channel` (the bot needs to be invited into the channel with
+`/invite @YourBotName`).
+
 At startup, and any time you save the OS-username mapping in Settings, the
 app checks `config.json` for problems and shows them right in the UI:
 

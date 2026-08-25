@@ -132,6 +132,22 @@ private:
     std::mutex slack_mtx_;
     void kick_off_slack_fetch();
 
+    // Diagnostic trail for the background Slack->ticket auto-sync, so a
+    // silent failure (wrong channel ID, bad token, network block) is
+    // actually visible somewhere instead of just "nothing happens every
+    // 30 seconds forever." Updated by the background thread, read by the
+    // Slack screen.
+    std::mutex slack_sync_log_mtx_;
+    std::string slack_sync_last_result_;   // e.g. "OK: 2 new ticket(s)" or an error
+    std::string slack_sync_last_time_;     // wall-clock HH:MM:SS of the last attempt
+    int slack_sync_tickets_created_ = 0;   // running total this session, for a sanity check
+
+    // Feedback for the manual "Create Ticket" / "Sync to Tickets" buttons —
+    // these used to fail silently if db_->create_ticket() threw; now shown
+    // as an explicit popup so a click always visibly does *something*.
+    bool show_slack_action_popup_ = false;
+    std::string slack_action_popup_text_;
+
     // ── config validation (win_user_map + Slack token format, checked at
     // startup; the Slack token is also live-checked against the real API
     // on a background thread so the UI thread never blocks on network) ──

@@ -92,7 +92,9 @@ fs::path bundled_font_path() {
 std::string configured_slack_channel_id() {
     auto cfg = load_config();
     if (cfg.contains("slack_channel_id") && cfg["slack_channel_id"].is_string()) {
-        std::string v = cfg["slack_channel_id"].get<std::string>();
+        std::string raw = cfg["slack_channel_id"].get<std::string>();
+        std::string v;
+        for (char c : raw) if (!std::isspace((unsigned char)c)) v += c; // strip all whitespace incl. \r\n
         if (!v.empty()) return v;
     }
     return SLACK_CHANNEL;
@@ -101,7 +103,11 @@ std::string configured_slack_channel_id() {
 std::string configured_slack_channel_name() {
     auto cfg = load_config();
     if (cfg.contains("slack_channel_name") && cfg["slack_channel_name"].is_string()) {
-        std::string v = cfg["slack_channel_name"].get<std::string>();
+        std::string raw = cfg["slack_channel_name"].get<std::string>();
+        size_t a = raw.find_first_not_of(" \t\r\n");
+        if (a == std::string::npos) return "it-assistance";
+        size_t b = raw.find_last_not_of(" \t\r\n");
+        std::string v = raw.substr(a, b - a + 1);
         if (!v.empty()) return v;
     }
     return "it-assistance";

@@ -1,6 +1,7 @@
 #include "slack_client.hpp"
 #include "config.hpp"
 #include "common.hpp"
+#include "util.hpp"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <cstdlib>
@@ -73,13 +74,18 @@ void SlackClient::refresh_token() {
     if (loaded_ && !token_.empty()) return;
     const char* env = std::getenv("SLACK_BOT_TOKEN");
     if (env && *env) {
-        token_ = env;
+        token_ = app::util::trim(env);
         loaded_ = true;
         return;
     }
     auto cfg = load_config();
     if (cfg.contains("slack_bot_token") && cfg["slack_bot_token"].is_string())
-        token_ = cfg["slack_bot_token"].get<std::string>();
+        // Trim defensively: a stray trailing \r/\n/space from pasting the
+        // token into config.json (common when editing on Windows in
+        // Notepad or similar) silently corrupts the "Authorization: Bearer
+        // <token>" header, and Slack just rejects it — with no obvious clue
+        // that whitespace, not the token itself, was the problem.
+        token_ = app::util::trim(cfg["slack_bot_token"].get<std::string>());
     loaded_ = true;
 }
 

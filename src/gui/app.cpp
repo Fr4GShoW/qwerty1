@@ -184,41 +184,70 @@ void App::start_background_workers() {
         while (running_) {
             std::string user = get_current_user();
             if (!user.empty()) {
+                std::string result;
+                int created_this_pass = 0;
                 try {
                     auto msgs = slack_client.get_messages(50);
-                    for (auto& m : msgs) {
-                        if (m.text.empty() || m.ts == "0") continue;
-                        if (m.user == "Slack" || m.user == "Slack Error" || m.user == "Error" || m.user == "Bot/System") continue;
-                        if (db_->ticket_exists_for_slack(m.ts)) continue;
 
-                        std::string title = m.text.substr(0, std::min<size_t>(80, m.text.size()));
-                        std::string wp = util::detect_workplace_from_title(title);
-                        if (wp.empty()) {
-                            // Best-effort scan of the full text for a workplace code (e.g. "OP1-4").
-                            for (auto& pfx : workplace_prefixes()) {
-                                auto pos = m.text.find(pfx);
-                                if (pos != std::string::npos) {
-                                    std::string cand = m.text.substr(pos);
-                                    std::string detected = util::detect_workplace_from_title(cand);
-                                    if (!detected.empty()) { wp = detected; break; }
+                    // get_messages() reports failures as a single synthetic
+                    // message with user set to one of these — check that
+                    // FIRST so a persistent API/connection error shows up as
+                    // an actual error in the sync log, not silently as
+                    // "0 new tickets" (which looks identical to "nothing new
+                    // happened in Slack," a completely different situation).
+                    if (msgs.size() == 1 &&
+                        (msgs[0].user == "Slack" || msgs[0].user == "Slack Error" || msgs[0].user == "Error")) {
+                        result = "ERROR: " + msgs[0].text;
+                    } else {
+                        for (auto& m : msgs) {
+                            if (m.text.empty() || m.ts == "0") continue;
+                            if (m.user == "Slack" || m.user == "Slack Error" || m.user == "Error" || m.user == "Bot/System") continue;
+                            if (db_->ticket_exists_for_slack(m.ts)) continue;
+
+                            std::string title = m.text.substr(0, std::min<size_t>(80, m.text.size()));
+                            std::string wp = util::detect_workplace_from_title(title);
+                            if (wp.empty()) {
+                                // Best-effort scan of the full text for a workplace code (e.g. "OP1-4").
+                                for (auto& pfx : workplace_prefixes()) {
+                                    auto pos = m.text.find(pfx);
+                                    if (pos != std::string::npos) {
+                                        std::string cand = m.text.substr(pos);
+                                        std::string detected = util::detect_workplace_from_title(cand);
+                                        if (!detected.empty()) { wp = detected; break; }
+                                    }
                                 }
                             }
+                            int tid = db_->create_ticket(title, m.text, user, wp, "medium", m.ts, "");
+                            created_this_pass++;
+                            for (auto& f : m.files) {
+                                try {
+                                    auto data = slack_client.download_file(f.url);
+                                    if (!data.empty()) db_->add_attachment(tid, f.name, data, user);
+                                } catch (...) {}
+                            }
+                            platform::show_toast("TicketApp - New ticket #" + std::to_string(tid),
+                                                  "From Slack: " + m.text.substr(0, std::min<size_t>(100, m.text.size())));
+                            std::string short_text = m.text.substr(0, std::min<size_t>(60, m.text.size()));
+                            for (auto& n : all_user_names())
+                                if (n != user)
+                                    db_->add_notification(n, "[Slack] New ticket: " + short_text);
                         }
-                        int tid = db_->create_ticket(title, m.text, user, wp, "medium", m.ts, "");
-                        for (auto& f : m.files) {
-                            try {
-                                auto data = slack_client.download_file(f.url);
-                                if (!data.empty()) db_->add_attachment(tid, f.name, data, user);
-                            } catch (...) {}
-                        }
-                        platform::show_toast("TicketApp - New ticket #" + std::to_string(tid),
-                                              "From Slack: " + m.text.substr(0, std::min<size_t>(100, m.text.size())));
-                        std::string short_text = m.text.substr(0, std::min<size_t>(60, m.text.size()));
-                        for (auto& n : all_user_names())
-                            if (n != user)
-                                db_->add_notification(n, "[Slack] New ticket: " + short_text);
+                        result = created_this_pass > 0
+                            ? ("OK: " + std::to_string(created_this_pass) + " new ticket(s) from " +
+                               std::to_string(msgs.size()) + " message(s) fetched")
+                            : ("OK: 0 new tickets (" + std::to_string(msgs.size()) + " message(s) fetched, none new)");
                     }
-                } catch (...) {}
+                } catch (const std::exception& e) {
+                    result = std::string("EXCEPTION: ") + e.what();
+                } catch (...) {
+                    result = "EXCEPTION: unknown error";
+                }
+                {
+                    std::lock_guard<std::mutex> lock(slack_sync_log_mtx_);
+                    slack_sync_last_result_ = result;
+                    slack_sync_last_time_ = util::now_iso().substr(11, 8); // HH:MM:SS
+                    slack_sync_tickets_created_ += created_this_pass;
+                }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(30000));
         }
@@ -1258,18 +1287,64 @@ void App::render_slack() {
     if (ImGui::Button("Refresh") && !slack_loading_) kick_off_slack_fetch();
     ImGui::SameLine();
     if (ImGui::Button("Sync to Tickets")) {
-        std::lock_guard<std::mutex> lock(slack_mtx_);
-        for (auto& m : slack_messages_) {
-            if (m.text.empty() || m.ts == "0") continue;
-            if (m.user == "Slack" || m.user == "Slack Error" || m.user == "Error") continue;
-            if (db_->ticket_exists_for_slack(m.ts)) continue;
-            std::string title = m.text.substr(0, std::min<size_t>(80, m.text.size()));
-            std::string wp = util::detect_workplace_from_title(title);
-            db_->create_ticket(title, m.text, user, wp, "medium", m.ts, user);
+        int created = 0;
+        std::string err;
+        try {
+            std::lock_guard<std::mutex> lock(slack_mtx_);
+            for (auto& m : slack_messages_) {
+                if (m.text.empty() || m.ts == "0") continue;
+                if (m.user == "Slack" || m.user == "Slack Error" || m.user == "Error") continue;
+                if (db_->ticket_exists_for_slack(m.ts)) continue;
+                std::string title = m.text.substr(0, std::min<size_t>(80, m.text.size()));
+                std::string wp = util::detect_workplace_from_title(title);
+                db_->create_ticket(title, m.text, user, wp, "medium", m.ts, user);
+                created++;
+            }
+        } catch (const std::exception& e) {
+            err = e.what();
         }
+        show_slack_action_popup_ = true;
+        slack_action_popup_text_ = err.empty()
+            ? (created > 0 ? ("Created " + std::to_string(created) + " ticket(s).")
+                           : "No new messages to sync (all already have tickets, or none loaded — try Refresh first).")
+            : ("Failed to sync: " + err);
+        last_tickets_refresh_ = -1e9; // force All Tickets to pick up the new rows immediately
     }
 
     if (slack_loading_) ImGui::TextColored(hex_to_imvec4("#9CA3AF"), "Loading messages...");
+
+    // ── config diagnostics: what's actually configured right now ─────────
+    ImGui::TextColored(hex_to_imvec4("#6B7280"), "Configured channel ID: %s",
+                        configured_slack_channel_id().c_str());
+
+    // ── background auto-sync status: makes a silently-failing sync visible ──
+    {
+        std::string last_result, last_time;
+        int total_created;
+        {
+            std::lock_guard<std::mutex> lock(slack_sync_log_mtx_);
+            last_result = slack_sync_last_result_;
+            last_time = slack_sync_last_time_;
+            total_created = slack_sync_tickets_created_;
+        }
+        if (last_time.empty()) {
+            ImGui::TextColored(hex_to_imvec4("#6B7280"), "Auto-sync: waiting for first attempt (runs every 30s while logged in)...");
+        } else {
+            bool ok = last_result.rfind("OK", 0) == 0;
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+            ImGui::TextColored(hex_to_imvec4(ok ? "#6B7280" : "#EF4444"),
+                                "Auto-sync (%s): %s  |  %d ticket(s) created this session",
+                                last_time.c_str(), last_result.c_str(), total_created);
+            ImGui::PopTextWrapPos();
+        }
+    }
+
+    if (show_slack_action_popup_) { ImGui::OpenPopup("Slack Sync"); show_slack_action_popup_ = false; }
+    if (ImGui::BeginPopupModal("Slack Sync", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("%s", slack_action_popup_text_.c_str());
+        if (ImGui::Button("OK", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 
     // ── live Slack connection status (checked once at startup) ──────────
     {
@@ -1327,7 +1402,15 @@ void App::render_slack() {
                 if (ImGui::SmallButton("Create Ticket")) {
                     std::string title = m.text.substr(0, std::min<size_t>(80, m.text.size()));
                     std::string wp = util::detect_workplace_from_title(title);
-                    db_->create_ticket(title, m.text, user, wp, "medium", m.ts, user);
+                    try {
+                        int tid = db_->create_ticket(title, m.text, user, wp, "medium", m.ts, user);
+                        show_slack_action_popup_ = true;
+                        slack_action_popup_text_ = "Created ticket #" + std::to_string(tid) + ".";
+                        last_tickets_refresh_ = -1e9;
+                    } catch (const std::exception& e) {
+                        show_slack_action_popup_ = true;
+                        slack_action_popup_text_ = std::string("Failed to create ticket: ") + e.what();
+                    }
                 }
             }
         }
