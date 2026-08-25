@@ -51,6 +51,23 @@ int main(int, char**) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
+    // Load a real Unicode-capable font if we shipped one next to the
+    // executable. Dear ImGui's built-in default font is Basic-Latin-only,
+    // so without this, any accented text (Romanian ă/â/î/ș/ț, French/German
+    // accents, etc. — anything a user types into a ticket) renders as "?".
+    // Falls back to the built-in font automatically if not found.
+    auto font_path = app::bundled_font_path();
+    if (!font_path.empty()) {
+        static const ImWchar ranges[] = {
+            0x0020, 0x024F, // Basic Latin + Latin-1 Supplement + Latin Extended-A/B
+            0,
+        };
+        ImFontConfig cfg;
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 2;
+        io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 17.0f, &cfg, ranges);
+    }
+
     app::gui::apply_dark_theme();
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);

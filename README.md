@@ -27,8 +27,15 @@ src/
   gui/
     theme.hpp/.cpp       Dear ImGui dark theme
     app.hpp/.cpp         All screens: login, dashboard, tickets, tasks, etc.
+resources/
+  cacert.pem             Mozilla's CA certificate bundle (see "SSL/TLS on Windows" below)
+  Roboto-Medium.ttf      UI font with full Latin Extended coverage (see "Unicode text" below)
 third_party/             Vendored dependencies (see below) — no network needed to build
 ```
+
+Both files in `resources/` are copied next to the built executable automatically
+by a CMake post-build step — no manual step needed, and this happens for
+every generator/toolchain (MSVC, MinGW, Makefiles, Ninja).
 
 ## Dependencies
 
@@ -148,6 +155,36 @@ the GitHub Actions runner's CPU, not whoever downloads it.
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DTICKETAPP_NATIVE_ARCH=ON
 ```
 
+## SSL/TLS on Windows ("Problem with the SSL CA cert")
+
+If you ever see `Slack not connected: Network error contacting Slack:
+Problem with the SSL CA cert (path? access rights?)`, that's libcurl's
+`CURLE_SSL_CACERT_BADFILE` — it usually means the curl build you're using
+(often true of MSYS2/MinGW builds linked against OpenSSL) was compiled with
+a hardcoded default CA-bundle path from the *build* machine, which doesn't
+exist once the `.exe` is copied elsewhere.
+
+This is fixed by shipping our own copy of Mozilla's CA bundle
+(`resources/cacert.pem`) next to the executable and pointing
+`CURLOPT_CAINFO` at it explicitly (see `slack_client.cpp`) — so it works
+regardless of which curl build or SSL backend you end up with. If you still
+see this error, check that `cacert.pem` is actually sitting next to
+`TicketApp.exe` (rebuild from a clean `build/` folder if not — the CMake
+post-build copy step only runs after a successful build).
+
+## Unicode text (accented characters showing as "?")
+
+Dear ImGui's built-in font only covers Basic Latin. Without loading a real
+font file, any accented character — Romanian ă/â/î/ș/ț, French/German
+accents, anything typed into a ticket title or a config value like
+`slack_channel_name` — renders as `?`. This is fixed by bundling a real
+TTF (`resources/Roboto-Medium.ttf`, Apache 2.0 licensed) and loading it
+with a glyph range covering Basic Latin + Latin-1 Supplement + Latin
+Extended-A/B (`main.cpp`), which covers Romanian and most other European
+languages. If `Roboto-Medium.ttf` isn't found next to the executable, the
+app falls back to ImGui's built-in ASCII-only font rather than failing to
+start — same "rebuild from clean `build/`" fix applies if you see tofu.
+
 ## Config validation
 
 At startup, and any time you save the OS-username mapping in Settings, the
@@ -162,6 +199,46 @@ app checks `config.json` for problems and shows them right in the UI:
   error with a Retry button. If the error message mentions a proxy/firewall
   rather than a token rejection, that usually means outbound HTTPS to
   `api.slack.com` is blocked on your network, not that the token is wrong.
+
+### config.json reference
+
+```jsonc
+{
+  // Maps each teammate's Windows/OS login username (or a fragment of it)
+  // to their app user name, so the app can sign them in automatically.
+  // Also editable from Settings → Login Auto-Detect.
+  "win_user_map": {
+    "dstratila": "Dumitru Stratila",
+    "tonceanu": "Tudor Onceanu",
+    "tgabi": "Gabriel Tabacaru"
+  },
+
+  // Slack Bot User OAuth Token (starts with "xoxb-"). Leave this out
+  // entirely to run with Slack sync disabled.
+  "slack_bot_token": "xoxb-...",
+
+  // Optional: override which Slack channel gets synced. The ID is what the
+  // API actually needs — find it in Slack via the channel name -> "View
+  // channel details", it's listed at the bottom (looks like "C0123456789").
+  // The name is cosmetic only (shown in the Slack panel header).
+  "slack_channel_id": "C0123456789",
+  "slack_channel_name": "chișinău-it-assistance"
+}
+```
+
+Any problem with these fields — wrong type, an unrecognized `win_user_map`
+target, a `slack_channel_id` that doesn't look like a real channel ID, etc.
+— shows up as a specific, readable message on the Settings screen.
+
+## No console window
+
+`CMakeLists.txt` builds `TicketApp` with the Windows **GUI subsystem**
+(`WIN32_EXECUTABLE`), so launching it opens only the app window — no
+CMD-style console window alongside it. If you're building an older copy of
+this project and see a black console window pop up next to the GUI (both
+named "TicketApp"), that means the executable was linked as a Console-
+subsystem binary — pull the latest `CMakeLists.txt` and rebuild from a clean
+`build/` directory (delete it first; CMake caches the subsystem setting).
 
 ## Data locations
 

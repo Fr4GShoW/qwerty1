@@ -44,6 +44,15 @@ inline constexpr const char* SLACK_CHANNEL   = "C06D2A9MYUR";
 inline constexpr const char* SLACK_WORKSPACE = "T026Z2RLULA";
 inline constexpr const char* TASK_MANAGER    = "Dumitru Stratila"; // only this user can create tasks
 
+// Slack channel ID/display-name, overridable via config.json so nobody has
+// to recompile just because their workspace's channel differs from the
+// defaults above ({"slack_channel_id": "...", "slack_channel_name": "..."}).
+// The API call needs the *ID*; the name is cosmetic (shown in the Slack
+// panel header) since Slack's API doesn't return a channel's display name
+// from conversations.history.
+std::string configured_slack_channel_id();
+std::string configured_slack_channel_name();
+
 inline const std::vector<std::string>& workplace_prefixes() {
     static const std::vector<std::string> v = {"OP", "AH", "AC", "SF", "MN", "LA", "HR"};
     return v;
@@ -90,5 +99,26 @@ fs::path exe_dir();
 fs::path app_dir();          // ~/TicketApp (per-user config)
 fs::path config_path();      // ~/TicketApp/config.json
 fs::path db_path();          // shared DB: K:/Inventory/TicketApp/tickets.db, else fallback next to exe
+
+// Path to a bundled Mozilla CA certificate bundle shipped next to the
+// executable (resources/cacert.pem, copied there by the build). Returns an
+// empty path if it isn't present. Needed because some libcurl builds on
+// Windows (notably MSYS2/MinGW ones linked against OpenSSL) are compiled
+// with a hardcoded default CA-bundle path from the *build* machine, which
+// doesn't exist once the .exe is copied elsewhere — causing
+// CURLE_SSL_CACERT_BADFILE ("Problem with the SSL CA cert"). Pointing
+// CURLOPT_CAINFO at our own bundled copy sidesteps that entirely, on any
+// platform or curl build.
+fs::path bundled_ca_bundle_path();
+
+// Path to a bundled Unicode-capable TTF (resources/Roboto-Medium.ttf),
+// copied next to the executable by the build. Dear ImGui's built-in default
+// font only covers Basic Latin, so without loading a real font file, any
+// non-ASCII text (Romanian ă/â/î/ș/ț, other accented Latin, etc.) renders as
+// "?" — this affects ticket titles, descriptions, config-driven labels,
+// anything a user types. Returns an empty path if the font isn't present
+// (the app falls back to ImGui's built-in font, ASCII-only, rather than
+// failing to start).
+fs::path bundled_font_path();
 
 } // namespace app

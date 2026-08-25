@@ -97,4 +97,41 @@ if(APPLE)
   target_link_libraries(TicketApp PRIVATE "-framework Cocoa" "-framework IOKit")
 endif()
 
+# ---- No console window on Windows -------------------------------------------
+# Without this, CMake links TicketApp as a "Console subsystem" binary by
+# default, so Windows spawns a CMD-style console window alongside the actual
+# GLFW/ImGui window every time you launch it (both showing as "TicketApp" —
+# that's what you're seeing). WIN32_EXECUTABLE switches the PE header to the
+# "Windows (GUI)" subsystem instead, which stops Windows from allocating one.
+#
+# MSVC additionally needs /ENTRY:mainCRTStartup: switching to the GUI
+# subsystem normally means the linker expects a WinMain() entry point, but
+# our code (and GLFW) uses a plain main() — this flag tells the linker to
+# keep using the regular C-runtime startup that calls main(), while still
+# reporting the GUI subsystem to Windows. MinGW doesn't need this: its
+# runtime calls main() either way, regardless of subsystem.
+if(WIN32)
+  set_target_properties(TicketApp PROPERTIES WIN32_EXECUTABLE TRUE)
+  if(MSVC)
+    set_target_properties(TicketApp PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup")
+  endif()
+endif()
+
+# Ship our own CA bundle and a Unicode-capable font next to the executable.
+# CA bundle: see slack_client.cpp — some libcurl builds (notably MSYS2/MinGW
+# ones) are compiled with a hardcoded default CA-bundle path from the build
+# machine that doesn't exist once the .exe is copied elsewhere, causing
+# CURLE_SSL_CACERT_BADFILE. Font: Dear ImGui's built-in font is Basic-Latin
+# only, so without a real TTF, accented text (Romanian ă/â/î/ș/ț, etc.)
+# renders as "?" — see main.cpp.
+add_custom_command(TARGET TicketApp POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_SOURCE_DIR}/resources/cacert.pem
+          $<TARGET_FILE_DIR:TicketApp>/cacert.pem
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_SOURCE_DIR}/resources/Roboto-Medium.ttf
+          $<TARGET_FILE_DIR:TicketApp>/Roboto-Medium.ttf
+  COMMENT "Copying cacert.pem and Roboto-Medium.ttf next to the TicketApp executable"
+)
+
 message(STATUS "TicketApp will be built with: ${CMAKE_CXX_FLAGS_RELEASE}")

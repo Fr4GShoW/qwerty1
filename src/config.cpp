@@ -74,8 +74,29 @@ std::vector<std::string> validate_config(const nlohmann::json& cfg) {
         }
     }
 
+    // ── slack_channel_id / slack_channel_name: optional overrides ────────
+    if (cfg.contains("slack_channel_id")) {
+        if (!cfg["slack_channel_id"].is_string()) {
+            problems.push_back("\"slack_channel_id\" should be a string (a Slack channel ID like \"C0123456789\").");
+        } else {
+            std::string cid = cfg["slack_channel_id"].get<std::string>();
+            if (cid.empty()) {
+                problems.push_back("\"slack_channel_id\" is present but empty.");
+            } else if (cid[0] != 'C' && cid[0] != 'G' && cid[0] != 'D') {
+                // C = public channel, G = private channel, D = DM — the three valid prefixes.
+                problems.push_back("\"slack_channel_id\" = \"" + cid + "\" doesn't look like a Slack "
+                                    "channel ID (these start with \"C\", \"G\", or \"D\", e.g. \"C0123456789\"). "
+                                    "Find it in Slack via the channel's \"View channel details\" panel.");
+            }
+        }
+    }
+    if (cfg.contains("slack_channel_name") && !cfg["slack_channel_name"].is_string()) {
+        problems.push_back("\"slack_channel_name\" should be a string (just used as a label in the UI).");
+    }
+
     // ── unknown top-level keys: flagged as a heads-up, not an error ──
-    static const std::vector<std::string> known_keys = {"win_user_map", "slack_bot_token"};
+    static const std::vector<std::string> known_keys = {
+        "win_user_map", "slack_bot_token", "slack_channel_id", "slack_channel_name"};
     for (auto it = cfg.begin(); it != cfg.end(); ++it) {
         if (std::find(known_keys.begin(), known_keys.end(), it.key()) == known_keys.end())
             problems.push_back("Unrecognized config key \"" + it.key() + "\" (ignored).");

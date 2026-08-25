@@ -75,13 +75,19 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
-      - name: Bundle runtime DLLs next to the executable
+      - name: Bundle runtime DLLs + resources next to the executable
         # MSYS2 links dynamically against its own DLLs by default; collect
         # the ones TicketApp.exe actually needs so the artifact runs on a
-        # machine without MSYS2 installed.
+        # machine without MSYS2 installed. Also ship cacert.pem and the
+        # Roboto font (already copied next to build/TicketApp.exe by the
+        # CMake post-build step) so Slack API calls don't fail with
+        # CURLE_SSL_CACERT_BADFILE, and accented text renders correctly,
+        # on a machine that doesn't have MSYS2's own files.
         run: |
           mkdir -p dist
           cp build/TicketApp.exe dist/
+          cp build/cacert.pem dist/
+          cp build/Roboto-Medium.ttf dist/
           ldd build/TicketApp.exe \
             | grep -i mingw \
             | awk '{print $3}' \

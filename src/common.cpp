@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "config.hpp"
 #include <cstdlib>
 
 #if defined(_WIN32)
@@ -57,6 +58,38 @@ fs::path db_path() {
         return shared_dir / "tickets.db";
     }
     return exe_dir() / "tickets.db";
+}
+
+fs::path bundled_ca_bundle_path() {
+    fs::path p = exe_dir() / "cacert.pem";
+    std::error_code ec;
+    if (fs::exists(p, ec) && !ec) return p;
+    return fs::path();
+}
+
+fs::path bundled_font_path() {
+    fs::path p = exe_dir() / "Roboto-Medium.ttf";
+    std::error_code ec;
+    if (fs::exists(p, ec) && !ec) return p;
+    return fs::path();
+}
+
+std::string configured_slack_channel_id() {
+    auto cfg = load_config();
+    if (cfg.contains("slack_channel_id") && cfg["slack_channel_id"].is_string()) {
+        std::string v = cfg["slack_channel_id"].get<std::string>();
+        if (!v.empty()) return v;
+    }
+    return SLACK_CHANNEL;
+}
+
+std::string configured_slack_channel_name() {
+    auto cfg = load_config();
+    if (cfg.contains("slack_channel_name") && cfg["slack_channel_name"].is_string()) {
+        std::string v = cfg["slack_channel_name"].get<std::string>();
+        if (!v.empty()) return v;
+    }
+    return "it-assistance";
 }
 
 } // namespace app

@@ -45,6 +45,23 @@ std::string ts_to_time_str(const std::string& ts) {
     os << std::put_time(&tmv, "%Y-%m-%d %H:%M");
     return os.str();
 }
+
+// Applies settings every curl handle in this file should share: a
+// reasonable timeout default and — critically — pointing at our own
+// bundled CA certificate bundle when one is present next to the
+// executable. Without this, some libcurl builds (particularly MSYS2/MinGW
+// ones linked against OpenSSL) fail with CURLE_SSL_CACERT_BADFILE
+// ("Problem with the SSL CA cert") because they were compiled with a
+// default CA path from the build machine that doesn't exist once the .exe
+// is copied elsewhere. Harmless to set even when the active backend is
+// Windows Schannel (which uses the OS trust store and simply ignores it) or
+// a Linux/macOS build (whose system CA store is already fine)
+void apply_common_opts(CURL* curl) {
+    static const fs::path ca = bundled_ca_bundle_path();
+    if (!ca.empty()) {
+        curl_easy_setopt(curl, CURLOPT_CAINFO, ca.string().c_str());
+    }
+}
 } // anonymous namespace
 
 void SlackClient::force_rescan() {
@@ -107,6 +124,7 @@ SlackAuthStatus SlackClient::test_auth() {
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    apply_common_opts(curl);
     CURLcode rc = curl_easy_perform(curl);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
@@ -150,6 +168,7 @@ std::vector<uint8_t> SlackClient::download_file(const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    apply_common_opts(curl);
     curl_easy_perform(curl);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
@@ -170,7 +189,8 @@ std::vector<SlackMessage> SlackClient::get_messages(int limit) {
     CURL* curl = curl_easy_init();
     if (!curl) return out;
 
-    std::string body = "channel=" + url_encode(curl, SLACK_CHANNEL) +
+    std::string channel_id = configured_slack_channel_id();
+    std::string body = "channel=" + url_encode(curl, channel_id) +
                         "&limit=" + std::to_string(limit);
     std::string response;
     struct curl_slist* headers = nullptr;
@@ -184,6 +204,7 @@ std::vector<SlackMessage> SlackClient::get_messages(int limit) {
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+    apply_common_opts(curl);
     CURLcode rc = curl_easy_perform(curl);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
@@ -201,7 +222,17 @@ std::vector<SlackMessage> SlackClient::get_messages(int limit) {
             std::string err = data.value("error", "unknown");
             SlackMessage m;
             m.ts = "0"; m.user = "Slack Error";
-            m.text = "Cannot load messages: " + err + ". Make sure Slack is running.";
+            if (err == "channel_not_found") {
+                m.text = "Slack channel not found (id: \"" + channel_id + "\"). Set the correct "
+                         "channel ID in config.json as \"slack_channel_id\" (Slack channel IDs "
+                         "look like \"C0123456789\" - right-click the channel in Slack, "
+                         "\"View channel details\", it's at the bottom).";
+            } else if (err == "not_in_channel") {
+                m.text = "The bot isn't a member of this channel yet. In Slack, open the channel "
+                         "and type \"/invite @YourBotName\".";
+            } else {
+                m.text = "Cannot load messages: " + err + ". Make sure Slack is running.";
+            }
             out.push_back(m);
             return out;
         }

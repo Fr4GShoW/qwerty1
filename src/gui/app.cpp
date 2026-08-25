@@ -1233,7 +1233,7 @@ void App::kick_off_slack_auth_check() {
 
 void App::render_slack() {
     std::string user = get_current_user();
-    ImGui::Text("Slack: #it-assistance");
+    ImGui::Text("Slack: #%s", configured_slack_channel_name().c_str());
     ImGui::SameLine();
     if (ImGui::Button("Refresh") && !slack_loading_) kick_off_slack_fetch();
     ImGui::SameLine();
