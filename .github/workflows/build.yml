@@ -1,0 +1,116 @@
+name: Build
+
+# Builds the app on every push/PR to main, and on demand via the Actions tab.
+# Each OS produces a downloadable artifact (Actions tab -> a run -> Artifacts).
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch: {}
+
+jobs:
+  # ───────────────────────────────────────────────────────────────────────
+  linux:
+    name: Linux (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config \
+            libsqlite3-dev libcurl4-openssl-dev libglfw3-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -j"$(nproc)"
+
+      - name: Smoke test (binary starts and links correctly)
+        run: |
+          ldd build/TicketApp
+          file build/TicketApp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TicketApp-linux-x86_64
+          path: build/TicketApp
+          if-no-files-found: error
+
+  # ───────────────────────────────────────────────────────────────────────
+  windows:
+    name: Windows (MSYS2/MinGW64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # actions/checkout defaults to CRLF-safe checkout; MSYS2 tools are
+          # happier with LF. Not required, but avoids noisy warnings.
+          fetch-depth: 1
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-sqlite3
+            mingw-w64-x86_64-curl
+            mingw-w64-x86_64-glfw
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Bundle runtime DLLs next to the executable
+        # MSYS2 links dynamically against its own DLLs by default; collect
+        # the ones TicketApp.exe actually needs so the artifact runs on a
+        # machine without MSYS2 installed.
+        run: |
+          mkdir -p dist
+          cp build/TicketApp.exe dist/
+          ldd build/TicketApp.exe \
+            | grep -i mingw \
+            | awk '{print $3}' \
+            | xargs -I{} cp -n {} dist/ || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TicketApp-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  # ───────────────────────────────────────────────────────────────────────
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install cmake sqlite3 curl glfw pkg-config
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -j"$(sysctl -n hw.ncpu)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TicketApp-macos
+          path: build/TicketApp
+          if-no-files-found: error

@@ -1,0 +1,62 @@
+#include "common.hpp"
+#include <cstdlib>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+namespace app {
+
+fs::path exe_dir() {
+#if defined(_WIN32)
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    if (n > 0) return fs::path(buf).parent_path();
+    return fs::current_path();
+#else
+    std::error_code ec;
+    fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec) return p.parent_path();
+    return fs::current_path();
+#endif
+}
+
+static fs::path home_dir() {
+#if defined(_WIN32)
+    const char* up = std::getenv("USERPROFILE");
+    if (up) return fs::path(up);
+    const char* hd = std::getenv("HOMEDRIVE");
+    const char* hp = std::getenv("HOMEPATH");
+    if (hd && hp) return fs::path(std::string(hd) + hp);
+    return fs::current_path();
+#else
+    const char* h = std::getenv("HOME");
+    return h ? fs::path(h) : fs::current_path();
+#endif
+}
+
+fs::path app_dir() {
+    fs::path p = home_dir() / "TicketApp";
+    std::error_code ec;
+    fs::create_directories(p, ec);
+    return p;
+}
+
+fs::path config_path() {
+    return app_dir() / "config.json";
+}
+
+fs::path db_path() {
+    // Shared DB on mapped network drive K:\Inventory\TicketApp\tickets.db (Windows only).
+    // Falls back to a copy next to the executable when the share isn't reachable
+    // (e.g. on Linux/macOS or when K: isn't mapped).
+    fs::path shared_dir = fs::path("K:/Inventory/TicketApp");
+    std::error_code ec;
+    fs::create_directories(shared_dir, ec);
+    if (!ec && fs::exists(shared_dir)) {
+        return shared_dir / "tickets.db";
+    }
+    return exe_dir() / "tickets.db";
+}
+
+} // namespace app

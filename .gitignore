@@ -1,0 +1,40 @@
+# Build output
+build/
+build-*/
+out/
+cmake-build-*/
+
+# Per-platform artifacts
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.pdb
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+compile_commands.json
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.user
+
+# App runtime data (created next to the executable / in the user's home dir)
+tickets.db
+tickets.db-wal
+tickets.db-shm
+*.pdf
+
+# OS cruft
+.DS_Store
+Thumbs.db

@@ -1,0 +1,176 @@
+#include "slack_client.hpp"
+#include "config.hpp"
+#include "common.hpp"
+#include <curl/curl.h>
+#include <nlohmann/json.hpp>
+#include <cstdlib>
+#include <ctime>
+#include <sstream>
+#include <iomanip>
+
+namespace app {
+
+SlackClient slack_client;
+
+namespace {
+size_t write_cb(void* contents, size_t size, size_t nmemb, void* userp) {
+    auto* buf = static_cast<std::string*>(userp);
+    buf->append(static_cast<char*>(contents), size * nmemb);
+    return size * nmemb;
+}
+size_t write_bin_cb(void* contents, size_t size, size_t nmemb, void* userp) {
+    auto* buf = static_cast<std::vector<uint8_t>*>(userp);
+    auto* p = static_cast<uint8_t*>(contents);
+    buf->insert(buf->end(), p, p + size * nmemb);
+    return size * nmemb;
+}
+
+std::string url_encode(CURL* curl, const std::string& s) {
+    char* out = curl_easy_escape(curl, s.c_str(), (int)s.size());
+    std::string r = out ? out : "";
+    if (out) curl_free(out);
+    return r;
+}
+
+std::string ts_to_time_str(const std::string& ts) {
+    double d = std::atof(ts.c_str());
+    std::time_t t = (std::time_t)d;
+    std::tm tmv{};
+#if defined(_WIN32)
+    localtime_s(&tmv, &t);
+#else
+    localtime_r(&t, &tmv);
+#endif
+    std::ostringstream os;
+    os << std::put_time(&tmv, "%Y-%m-%d %H:%M");
+    return os.str();
+}
+} // anonymous namespace
+
+void SlackClient::force_rescan() {
+    token_.clear();
+    loaded_ = false;
+}
+
+void SlackClient::refresh_token() {
+    if (loaded_ && !token_.empty()) return;
+    const char* env = std::getenv("SLACK_BOT_TOKEN");
+    if (env && *env) {
+        token_ = env;
+        loaded_ = true;
+        return;
+    }
+    auto cfg = load_config();
+    if (cfg.contains("slack_bot_token") && cfg["slack_bot_token"].is_string())
+        token_ = cfg["slack_bot_token"].get<std::string>();
+    loaded_ = true;
+}
+
+std::vector<uint8_t> SlackClient::download_file(const std::string& url) {
+    refresh_token();
+    if (token_.empty()) throw std::runtime_error("No Slack bot token configured");
+
+    CURL* curl = curl_easy_init();
+    std::vector<uint8_t> data;
+    if (!curl) return data;
+    struct curl_slist* headers = nullptr;
+    std::string auth = "Authorization: Bearer " + token_;
+    headers = curl_slist_append(headers, auth.c_str());
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_bin_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_perform(curl);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return data;
+}
+
+std::vector<SlackMessage> SlackClient::get_messages(int limit) {
+    refresh_token();
+    std::vector<SlackMessage> out;
+    if (token_.empty()) {
+        SlackMessage m;
+        m.ts = "0"; m.user = "Slack";
+        m.text = "Slack bot token not configured. Add 'slack_bot_token' to config.json.";
+        out.push_back(m);
+        return out;
+    }
+
+    CURL* curl = curl_easy_init();
+    if (!curl) return out;
+
+    std::string body = "channel=" + url_encode(curl, SLACK_CHANNEL) +
+                        "&limit=" + std::to_string(limit);
+    std::string response;
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/x-www-form-urlencoded");
+    std::string auth = "Authorization: Bearer " + token_;
+    headers = curl_slist_append(headers, auth.c_str());
+
+    curl_easy_setopt(curl, CURLOPT_URL, "https://slack.com/api/conversations.history");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+    CURLcode rc = curl_easy_perform(curl);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    if (rc != CURLE_OK) {
+        SlackMessage m;
+        m.ts = "0"; m.user = "Error"; m.text = curl_easy_strerror(rc);
+        out.push_back(m);
+        return out;
+    }
+
+    try {
+        auto data = nlohmann::json::parse(response);
+        if (!data.value("ok", false)) {
+            std::string err = data.value("error", "unknown");
+            SlackMessage m;
+            m.ts = "0"; m.user = "Slack Error";
+            m.text = "Cannot load messages: " + err + ". Make sure Slack is running.";
+            out.push_back(m);
+            return out;
+        }
+        for (auto& m : data.value("messages", nlohmann::json::array())) {
+            if (m.value("type", "") != "message") continue;
+            if (m.contains("subtype")) continue;
+            std::string uid = m.value("user", "");
+            std::string user_str;
+            auto it = slack_users().find(uid);
+            user_str = (it != slack_users().end()) ? it->second.app_user
+                                                    : (uid.empty() ? "Bot/System" : uid);
+            SlackMessage sm;
+            sm.ts = m.value("ts", "0");
+            sm.user = user_str;
+            sm.text = m.value("text", "");
+            sm.time = ts_to_time_str(sm.ts);
+            if (m.contains("files")) {
+                for (auto& f : m["files"]) {
+                    std::string url = f.value("url_private_download", "");
+                    if (url.empty()) url = f.value("url_private", "");
+                    if (url.empty()) continue;
+                    SlackFile sf;
+                    sf.name = f.value("name", "file");
+                    sf.url = url;
+                    sf.mimetype = f.value("mimetype", "");
+                    sm.files.push_back(sf);
+                }
+            }
+            out.push_back(sm);
+        }
+    } catch (const std::exception& e) {
+        SlackMessage m;
+        m.ts = "0"; m.user = "Error"; m.text = e.what();
+        out.push_back(m);
+    }
+    return out;
+}
+
+} // namespace app
