@@ -230,6 +230,12 @@ void Database::init_schema() {
             "ALTER TABLE tickets ADD COLUMN slack_msg_id TEXT DEFAULT ''",
             "ALTER TABLE tickets ADD COLUMN closed_at TEXT",
             "ALTER TABLE tickets ADD COLUMN resolution TEXT",
+            // updated_at was added after the original schema shipped; some
+            // existing databases predate it entirely and are missing the
+            // column (SQLite's CREATE TABLE IF NOT EXISTS won't add it to
+            // an already-existing table), which breaks every INSERT that
+            // supplies it — e.g. Slack sync creating a ticket.
+            "ALTER TABLE tickets ADD COLUMN updated_at TEXT",
             "ALTER TABLE ticket_logs ADD COLUMN notes TEXT",
             "ALTER TABLE tasks ADD COLUMN started_at TEXT",
             "ALTER TABLE tasks ADD COLUMN completed_at TEXT",
@@ -238,6 +244,9 @@ void Database::init_schema() {
          }) {
         exec(m);
     }
+    // Backfill updated_at for any rows left NULL by the ALTER TABLE above
+    // (both newly-migrated old rows and any inserted before this fix).
+    exec("UPDATE tickets SET updated_at = created_at WHERE updated_at IS NULL;");
 }
 
 // ─────────────────────────────────────────────────────────────────────────
